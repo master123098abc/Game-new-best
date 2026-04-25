@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pro Cricket Multiplayer Live</title>
+    <script src="https://unpkg.com/peerjs@1.5.1/dist/peerjs.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, sans-serif; text-align: center; background-color: #2c3e50; color: white; margin: 0; padding: 10px; }
+        .card { background: #34495e; padding: 20px; border-radius: 10px; box-shadow: 0 4px 8px rgba(0,0,0,0.2); max-width: 400px; margin: 0 auto; }
+        input, button { padding: 12px; margin: 10px 0; width: 90%; border-radius: 5px; border: none; font-size: 16px; box-sizing: border-box; font-weight: bold; }
+        button { cursor: pointer; }
+        .btn-host { background-color: #27ae60; color: white; }
+        .btn-join { background-color: #e67e22; color: white; }
+        #gameArea { display: none; margin-top: 20px; }
+        canvas { background: #87CEEB; border-radius: 10px; width: 100%; max-width: 400px; height: 200px; border: 3px solid #fff; }
+        #scoreboard { font-size: 24px; font-weight: bold; margin: 10px 0; color: #f1c40f; }
+        .controls { display: flex; gap: 10px; justify-content: center; margin-top: 15px; }
+    </style>
+</head>
+<body>
+
+    <div class="card" id="lobby">
+        <h2>🏏 Live Cricket Multiplayer</h2>
+        
+        <div>
+            <button class="btn-host" onclick="createRoom()">Create Room (Bowl)</button>
+            <p id="roomCodeDisplay" style="font-size: 22px; color: #3498db;"></p>
+        </div>
+        <hr style="border-color: #7f8c8d; margin: 20px 0;">
+        <div>
+            <input type="text" id="joinCodeInput" placeholder="Enter Code Here">
+            <button class="btn-join" onclick="joinRoom()">Join Room (Bat)</button>
+        </div>
+        <p id="statusMsg"></p>
+    </div>
+
+    <div id="gameArea">
+        <div id="scoreboard">Runs: <span id="score">0</span></div>
+        <canvas id="gameCanvas" width="400" height="200"></canvas>
+        <div class="controls">
+            <button id="batBtn" style="background-color: #e74c3c; width: 45%; color: white; display: none;" onclick="swingBat()">BAT!</button>
+            <button id="bowlBtn" style="background-color: #2980b9; width: 45%; color: white; display: none;" onclick="throwBall()">BOWL!</button>
+        </div>
+        <p id="gameStatus" style="font-size: 18px;">Waiting to start...</p>
+    </div>
+
+    <script>
+        let peer, connection;
+        let isHost = false;
+        
+        // Game Variables
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        let ballX = 400, ballY = 130;
+        let isBallMoving = false;
+        let score = 0;
+        let batSwung = false;
+
+        // --- MULTIPLAYER CONNECTION LOGIC ---
+        function createRoom() {
+            const randomCode = Math.floor(1000 + Math.random() * 9000).toString();
+            peer = new Peer("cric-" + randomCode);
+            isHost = true; // Host is Bowler
+
+            peer.on('open', () => {
+                document.getElementById('roomCodeDisplay').innerText = "Code: " + randomCode;
+                document.getElementById('statusMsg').innerText = "Ask friend to enter this code...";
+            });
+
+            peer.on('connection', (conn) => {
+                connection = conn;
+                setupConnection();
+                startGame("You are Bowling! 🥎", "BOWL");
+            });
+        }
+
+        function joinRoom() {
+            const code = document.getElementById('joinCodeInput').value;
+            peer = new Peer();
+            isHost = false; // Joiner is Batter
+
+            peer.on('open', () => {
+                connection = peer.connect("cric-" + code);
+                setupConnection();
+                connection.on('open', () => {
+                    startGame("You are Batting! 🏏", "BAT");
+                });
+            });
+        }
+
+        function setupConnection() {
+            connection.on('data', (data) => {
+                if (data === "BOWL_ACTION") {
+                    startBallAnimation(); // Dono screen par ball move hogi
+                } else if (data === "BAT_HIT") {
+                    showResult("WHAT A SHOT! SIX! 🔥", 6);
+                } else if (data === "BAT_MISS") {
+                    showResult("CLEAN BOWLED! 😭", 0);
+                }
+            });
+        }
+
+        function startGame(msg, role) {
+            document.getElementById('lobby').style.display = "none";
+            document.getElementById('gameArea').style.display = "block";
+            document.getElementById('gameStatus').innerText = msg;
+            
+            if (role === "BOWL") document.getElementById('bowlBtn').style.display = "block";
+            if (role === "BAT") document.getElementById('batBtn').style.display = "block";
+            
+            drawGame(); // Initial drawing
+        }
+
+        // --- GAME LOGIC & ANIMATION ---
+        function drawGame() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Sky
+            ctx.fillStyle = '#87CEEB';
+            ctx.fillRect(0, 0, 400, 200);
+            
+            // Pitch / Grass
+            ctx.fillStyle = '#4CAF50';
+            ctx.fillRect(0, 150, 400, 50);
+            ctx.fillStyle = '#d3b88e'; // Wicket area
+            ctx.fillRect(30, 150, 60, 50);
+
+            // Wickets
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(40, 100, 5, 50);
+            ctx.fillRect(55, 100, 5, 50);
+            ctx.fillRect(70, 100, 5, 50);
+
+            // Ball
+            if(isBallMoving || ballX < 400) {
+                ctx.beginPath();
+                ctx.arc(ballX, ballY, 8, 0, Math.PI * 2);
+                ctx.fillStyle = 'red';
+                ctx.fill();
+                ctx.closePath();
+            }
+        }
+
+        // Bowler Action
+        function throwBall() {
+            if(isBallMoving) return;
+            connection.send("BOWL_ACTION"); // Send signal to Batter
+            startBallAnimation(); // Start on own screen
+        }
+
+        // Both screens run this
+        function startBallAnimation() {
+            isBallMoving = true;
+            batSwung = false;
+            ballX = 400;
+            document.getElementById('gameStatus').innerText = "Ball is coming...";
+            
+            let interval = setInterval(() => {
+                ballX -= 8; // Ball moving speed
+                drawGame();
+
+                // If ball passes wicket and bat wasn't swung
+                if (ballX < 40 && isBallMoving) {
+                    clearInterval(interval);
+                    isBallMoving = false;
+                    if(isHost) {
+                        // Bowler decides it's a miss
+                        connection.send("BAT_MISS");
+                        showResult("CLEAN BOWLED! 😭", 0);
+                    }
+                }
+            }, 30);
+        }
+
+        // Batter Action
+        function swingBat() {
+            if(!isBallMoving || batSwung) return;
+            batSwung = true;
+
+            // Check timing (Ball must be close to wickets)
+            if (ballX > 30 && ballX < 100) {
+                isBallMoving = false; // Stop ball
+                connection.send("BAT_HIT");
+                showResult("WHAT A SHOT! SIX! 🔥", 6);
+            } else {
+                connection.send("BAT_MISS");
+                showResult("MISSED IT! 😭", 0);
+            }
+        }
+
+        function showResult(msg, runsAdded) {
+            isBallMoving = false;
+            ballX = 400; // Reset ball
+            document.getElementById('gameStatus').innerText = msg;
+            score += runsAdded;
+            document.getElementById('score').innerText = score;
+            drawGame();
+        }
+    </script>
+</body>
+</html>
+
